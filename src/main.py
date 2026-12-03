@@ -1,15 +1,17 @@
 """
-Main pipeline: video -> YOLOv8 detection -> ByteTrack tracking -> line counting -> output video.
+Main pipeline: video -> YOLOv8 detection -> ByteTrack tracking -> line counting
+               -> (optional) number plate detection + PaddleOCR reading -> output video.
 
 Example:
     python src/main.py --source input/vehicles.mp4
+    python src/main.py --source input/vehicles.mp4 --enable-plates --max-frames 300
     python src/main.py --source input/vehicles.mp4 --line 0 1500 3840 1500 --show
     python src/main.py --source drone.mp4 --weights models/yolov8n_visdrone_vehicles.pt
 
 Outputs:
     output/<video_name>_counted.mp4         processed video
     results/<video_name>_summary.json       final counts + run statistics
-    results/<video_name>_events.csv         one row per counted vehicle
+    results/<video_name>_events.csv         one row per counted vehicle (with plate_number)
     results/<video_name>_frame_XXXXX.jpg    snapshots of the processed video
 """
 import argparse
@@ -23,6 +25,8 @@ import cv2
 import config
 from counting import LineCounter
 from detection import VehicleDetector, draw_detections
+from ocr import PlateOCR, TrackPlateStabilizer
+from plate_detection import PlateDetector
 from tracking import VehicleTracker
 
 
@@ -39,10 +43,14 @@ def parse_args():
     p.add_argument("--snapshots", type=int, default=4, help="number of snapshot images to save")
     p.add_argument("--show", action="store_true", help="show live window (press q to quit)")
     p.add_argument("--device", default=None, help="'0' for GPU, 'cpu' for CPU (default: auto)")
+    p.add_argument("--enable-plates", action="store_true",
+                   help="also find number plates and read them with PaddleOCR")
+    p.add_argument("--plate-weights", default=str(config.PLATE_WEIGHTS),
+                   help="YOLOv8 plate model (if missing, an OpenCV heuristic is used)")
     return p.parse_args()
 
 
-def draw_overlay(frame, counter, line_color, frame_idx, fps):
+def draw_overlay(frame, counter, line_color, frame_idx, fps, plates_read=None):
     """Draw the counting line and a live count panel on the frame."""
     h, w = frame.shape[:2]
     scale = max(w / 1280.0, 0.6)          # make text readable on 4K and small videos
@@ -55,6 +63,8 @@ def draw_overlay(frame, counter, line_color, frame_idx, fps):
         lines.append(f"{cat.capitalize():<11}: {n}")
     dirs = counter.direction_totals()
     lines.append(f"In: {dirs['in']}   Out: {dirs['out']}")
+    if plates_read is not None:
+        lines.append(f"Plates read: {plates_read}")
     lines.append(f"Frame {frame_idx}  |  {fps:.1f} FPS")
 
     line_h = int(32 * scale)
@@ -68,6 +78,25 @@ def draw_overlay(frame, counter, line_color, frame_idx, fps):
         cv2.putText(frame, text, (int(10 * scale), line_h * (i + 1)), cv2.FONT_HERSHEY_SIMPLEX,
                     0.8 * scale, color, thick, cv2.LINE_AA)
     return frame
+
+
+def read_plates(frame, detections, frame_idx, plate_detector, plate_ocr, stabilizer):
+    """Find plates for this frame's vehicles, run OCR now and then, and attach the voted plate."""
+    crops = plate_detector.detect_for_vehicles(frame, detections)
+    if plate_ocr is not None and frame_idx % config.OCR_EVERY_N_FRAMES == 0:
+        for tid, crop in crops.items():
+            if stabilizer.is_locked(tid):
+                continue            # plate already certain: save CPU time
+            text, conf = plate_ocr.read_plate(crop)
+            if text:
+                stabilizer.add_reading(tid, text, conf)
+    for det in detections:
+        det.plate_text, det.plate_conf = stabilizer.best_plate(det.track_id)
+
+
+def count_plates(stabilizer):
+    """Number of tracks that already have a voted plate."""
+    return sum(1 for tid in stabilizer.scores if stabilizer.best_plate(tid)[0])
 
 
 def main():
@@ -98,6 +127,19 @@ def main():
     print(f"Model: {args.weights}  classes used: {detector.class_map}")
     print(f"Counting line: {point_a} -> {point_b}")
 
+    plate_detector = plate_ocr = None
+    stabilizer = TrackPlateStabilizer()
+    if args.enable_plates:
+        plate_detector = PlateDetector(args.plate_weights, device=args.device)
+        print(f"Plate detection mode: {plate_detector.mode}")
+        plate_ocr = PlateOCR()
+        try:
+            plate_ocr.load()
+        except ImportError as exc:
+            # The pipeline must never crash because OCR is missing: keep plate boxes only.
+            print(f"WARNING: plate OCR disabled.\n{exc}")
+            plate_ocr = None
+
     config.OUTPUT_DIR.mkdir(exist_ok=True)
     config.RESULTS_DIR.mkdir(exist_ok=True)
     out_path = Path(args.output) if args.output else config.OUTPUT_DIR / f"{source.stem}_counted.mp4"
@@ -116,6 +158,8 @@ def main():
 
         t0 = time.time()
         tracked = tracker.update(frame)                  # detection + ByteTrack
+        if plate_detector is not None:
+            read_plates(frame, tracked, frame_idx, plate_detector, plate_ocr, stabilizer)
         newly_counted = counter.update(tracked, frame_idx)  # line crossing
         inst_fps = 1.0 / max(time.time() - t0, 1e-6)
         # Smoothed FPS (skip frame 0, which includes model warm-up time)
@@ -127,7 +171,8 @@ def main():
         flash_frames = max(flash_frames - 1, 0)
 
         draw_detections(frame, tracked)
-        draw_overlay(frame, counter, line_color, frame_idx, fps)
+        plates_read = count_plates(stabilizer) if args.enable_plates else None
+        draw_overlay(frame, counter, line_color, frame_idx, fps, plates_read)
         writer.write(frame)
 
         if frame_idx in snapshot_frames:
@@ -144,6 +189,16 @@ def main():
     writer.release()
     cv2.destroyAllWindows()
     elapsed = time.time() - start
+
+    # A plate is often read better after the vehicle crossed the line, so give
+    # every counted event the final voted plate of its track.
+    for tid in counter.counted_ids:
+        counter.update_plate(tid, stabilizer.best_plate(tid)[0])
+    plates = {}
+    for tid in stabilizer.scores:
+        text, share = stabilizer.best_plate(tid)
+        if text:
+            plates[str(tid)] = {"plate": text, "conf": round(share, 2)}
 
     # ------------------------------------------------------------------
     # Save results
@@ -162,6 +217,11 @@ def main():
         "category_direction_counts": counter.counts,
         "unique_track_ids": tracker.total_unique_ids,
         "repeat_crossings_blocked": counter.ignored_repeat_crossings,
+        "plates_enabled": args.enable_plates,
+        "plate_detection_mode": plate_detector.mode if plate_detector else None,
+        "plate_ocr_available": plate_ocr is not None,
+        "plates_read": len(plates),
+        "plates": plates,
         "output_video": str(out_path),
     }
     summary_path = config.RESULTS_DIR / f"{source.stem}_summary.json"
@@ -169,14 +229,14 @@ def main():
 
     events_path = config.RESULTS_DIR / f"{source.stem}_events.csv"
     with open(events_path, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=["frame", "track_id", "category", "direction"])
+        w = csv.DictWriter(f, fieldnames=["frame", "track_id", "category", "direction", "plate_number"])
         w.writeheader()
         w.writerows(counter.events)
 
     print("\n===== RESULT =====")
     print(json.dumps({k: summary[k] for k in ("total_count", "category_counts", "direction_counts",
                                                "unique_track_ids", "repeat_crossings_blocked",
-                                               "average_fps")}, indent=2))
+                                               "plates_read", "average_fps")}, indent=2))
     print(f"Output video : {out_path}")
     print(f"Summary      : {summary_path}")
     print(f"Events CSV   : {events_path}")
