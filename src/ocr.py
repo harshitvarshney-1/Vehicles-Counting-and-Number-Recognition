@@ -139,9 +139,12 @@ class PlateOCR:
             raise ImportError(INSTALL_HELP) from exc
         # PaddleOCR 3.x API: ocr_version selects PP-OCRv4 (default would be v5);
         # document-level helpers are switched off because input is already a plate crop.
+        # enable_mkldnn=False: with PaddlePaddle 3.3 on CPU the oneDNN backend crashes
+        # ("ConvertPirAttribute2RuntimeAttribute not support"), the plain CPU path works.
         self._ocr = PaddleOCR(lang=self.lang, ocr_version="PP-OCRv4",
                               use_doc_orientation_classify=False, use_doc_unwarping=False,
-                              use_textline_orientation=False, device=self.device)
+                              use_textline_orientation=False, device=self.device,
+                              enable_mkldnn=False)
 
     def read_plate(self, plate_crop):
         """Read one plate crop. Returns (clean_text, confidence) or (None, 0.0)."""
