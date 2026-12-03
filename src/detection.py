@@ -81,3 +81,63 @@ class VehicleDetector:
             detections.append(Detection(tuple(int(v) for v in box), float(conf),
                                         self.class_map[cls], int(tid)))
         return detections
+
+
+def draw_detections(frame, detections):
+    """Draw bounding boxes, category and (if present) track ID on the frame."""
+    # Scale line width and text with resolution so labels stay readable on 4K video
+    scale = max(frame.shape[1] / 1280.0, 0.6)
+    font_scale, thick = 0.5 * scale, max(int(scale), 1)
+    for det in detections:
+        x1, y1, x2, y2 = det.box
+        color = config.CLASS_COLORS.get(det.category, (255, 255, 255))
+        cv2.rectangle(frame, (x1, y1), (x2, y2), color, max(int(2 * scale), 2))
+        label = f"{det.category} {det.confidence:.2f}"
+        if det.track_id >= 0:
+            label = f"#{det.track_id} " + label
+        (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, thick)
+        cv2.rectangle(frame, (x1, y1 - th - 8), (x1 + tw + 4, y1), color, -1)
+        cv2.putText(frame, label, (x1 + 2, y1 - 5), cv2.FONT_HERSHEY_SIMPLEX, font_scale,
+                    (255, 255, 255), thick, cv2.LINE_AA)
+    return frame
+
+
+def read_test_frame(source, frame_index=0):
+    """Read an image, or one frame from a video file."""
+    source = str(source)
+    image = cv2.imread(source)
+    if image is not None:
+        return image
+    cap = cv2.VideoCapture(source)
+    cap.set(cv2.CAP_PROP_POS_FRAMES, frame_index)
+    ok, frame = cap.read()
+    cap.release()
+    if not ok:
+        raise FileNotFoundError(f"Could not read image/video: {source}")
+    return frame
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Test YOLOv8 vehicle detection on one image/frame")
+    parser.add_argument("--source", default=str(config.INPUT_DIR / "vehicles.mp4"))
+    parser.add_argument("--weights", default=str(config.DEFAULT_WEIGHTS))
+    parser.add_argument("--frame", type=int, default=0, help="frame index if source is a video")
+    parser.add_argument("--output", default=str(config.RESULTS_DIR / "detection_test.jpg"))
+    args = parser.parse_args()
+
+    detector = VehicleDetector(args.weights)
+    frame = read_test_frame(args.source, args.frame)
+    detections = detector.detect(frame)
+
+    counts = {}
+    for det in detections:
+        counts[det.category] = counts.get(det.category, 0) + 1
+    print(f"Detected {len(detections)} vehicles: {counts}")
+
+    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(args.output, draw_detections(frame, detections))
+    print(f"Saved annotated image to {args.output}")
+
+
+if __name__ == "__main__":
+    main()
