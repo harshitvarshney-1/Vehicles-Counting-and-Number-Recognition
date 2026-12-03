@@ -1,0 +1,14 @@
+# ByteTrack tracker settings used by src/tracking.py
+# (Format follows the Ultralytics tracker config.)
+#
+# ByteTrack idea in one line: first match tracks with HIGH-confidence
+# detections, then try to match the remaining tracks with LOW-confidence
+# detections (e.g. partly hidden vehicles) instead of throwing them away.
+
+tracker_type: bytetrack
+track_high_thresh: 0.25  # detections above this are used in the first (main) matching step
+track_low_thresh: 0.1    # detections between low and high are used in the second matching step
+new_track_thresh: 0.25   # a new ID is created only if an unmatched detection is above this
+track_buffer: 30         # frames a lost track is kept alive (30 frames = ~1 s at 30 FPS)
+match_thresh: 0.8        # matching threshold (cost = 1 - IoU) for associating tracks and detections
+fuse_score: True         # combine IoU with detection confidence when matching
