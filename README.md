@@ -2,28 +2,30 @@
 
 B.Tech CSE Major Project, GLA University, Group G184.
 
-An intelligent traffic monitoring system. It detects vehicles in video with **YOLOv8**, tracks them with **ByteTrack**, counts them with a **virtual line**, and (in later milestones) reads number plates with **PaddleOCR PP-OCRv4**.
+An intelligent traffic monitoring system. It detects vehicles in video with **YOLOv8**, tracks them with **ByteTrack**, counts them with a **virtual line**, and reads number plates with **PaddleOCR PP-OCRv4**.
 
-## Current status: 30% milestone (code written, testing pending)
+## Current status: 30% milestone
 
 | Module | File | Status |
 |---|---|---|
 | Environment setup | `requirements.txt`, `.venv` | Done (GPU verified) |
 | Dataset download (VisDrone2019-DET) | `dataset/raw/` | Done (files present) |
-| Dataset conversion to 4 classes | `src/prepare_dataset.py` | Code written, not run yet |
-| YOLOv8 detection | `src/detection.py` | Code written, not tested |
-| YOLOv8 fine-tuning on VisDrone | `src/train.py` | Code written, not run yet |
-| ByteTrack tracking | `src/tracking.py`, `configs/bytetrack.yaml` | Code written, not tested |
-| Line-crossing counting | `src/counting.py` | Code written, not tested |
-| Full pipeline + output video | `src/main.py` | Code written, not tested |
-| Number plate detection + OCR | – | Later milestone |
+| Dataset conversion to 4 classes | `src/prepare_dataset.py` | Done (report in `results/dataset_inspection/`) |
+| YOLOv8 detection | `src/detection.py` | Done (tested on one frame) |
+| YOLOv8 fine-tuning on VisDrone | `src/train.py` | Started, not finished yet |
+| ByteTrack tracking | `src/tracking.py`, `configs/bytetrack.yaml` | Done (ran on test video) |
+| Line-crossing counting | `src/counting.py` | Done (ran on test video, unit tests pass) |
+| Full pipeline + output video | `src/main.py` | Done (538-frame run) |
+| Number plate localization | `src/plate_detection.py` | Code done, heuristic mode (plate YOLO model: later milestone); unit tests pass |
+| Plate OCR (PP-OCRv4) + voting | `src/ocr.py` | Code done, unit tests pass; real OCR run pending (PaddleOCR install) |
 
 ## Pipeline
 
 ```
 Video -> OpenCV frame reading -> YOLOv8 detection (car/motorcycle/bus/truck)
       -> ByteTrack (unique ID per vehicle) -> virtual line crossing -> counts
-      -> annotated output video + JSON/CSV results
+      -> plate search inside each vehicle box -> PaddleOCR PP-OCRv4 -> plate voting per vehicle
+      -> annotated output video + JSON/CSV results (with plate numbers)
 ```
 
 ## Folder structure
@@ -40,9 +42,12 @@ src/config.py              all paths and settings
 src/detection.py           YOLOv8 vehicle detector
 src/tracking.py            ByteTrack tracking
 src/counting.py            line-crossing counter
+src/plate_detection.py     number plate localization inside vehicle boxes
+src/ocr.py                 plate OCR (PaddleOCR PP-OCRv4), text cleaning, plate voting
 src/main.py                full pipeline (run this)
 src/prepare_dataset.py     VisDrone -> YOLO conversion + inspection
 src/train.py               fine-tune YOLOv8 on VisDrone
+tests/                     unit tests (no video or GPU needed)
 ```
 
 ## Setup (Windows, PowerShell)
@@ -54,7 +59,13 @@ python -m venv .venv
 pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu118
 pip install -r requirements.txt
 python -c "import torch; print(torch.cuda.is_available())"   # should print True
+
+# Optional: number plate OCR (CPU build, keeps the GPU free for YOLOv8)
+pip install paddlepaddle "paddleocr>=3.0,<4"
+python -c "import paddle; paddle.utils.run_check()"
 ```
+
+If PaddlePaddle has no wheel for your Python version (e.g. 3.13), create a separate Python 3.11/3.12 venv for OCR. Without PaddleOCR, `--enable-plates` still finds and draws plate boxes but does not read the text.
 
 The `.venv` is already set up on the development laptop.
 
@@ -82,15 +93,40 @@ python src/main.py --source input/vehicles.mp4
 python src/main.py --source input/vehicles.mp4 --max-frames 300      # quick test
 python src/main.py --source input/vehicles.mp4 --line 0 1500 3840 1500 --show
 
-# 3. Dataset conversion + inspection -> dataset/visdrone_vehicles, results/dataset_inspection
+# 3. Number plates
+python src/plate_detection.py --source input/vehicles.mp4 --frame 50   # -> results/plate_detection_test.jpg + results/plate_crops/
+python src/ocr.py --image results/plate_crops/<crop>.jpg                # read one plate
+python src/main.py --source input/vehicles.mp4 --enable-plates --max-frames 300
+
+# 4. Dataset conversion + inspection -> dataset/visdrone_vehicles, results/dataset_inspection
 python src/prepare_dataset.py
 
-# 4. Fine-tune on VisDrone (for drone footage) -> models/yolov8n_visdrone_vehicles.pt
+# 5. Fine-tune on VisDrone (for drone footage) -> models/yolov8n_visdrone_vehicles.pt
 python src/train.py --epochs 20
 python src/main.py --source <drone_video.mp4> --weights models/yolov8n_visdrone_vehicles.pt
 ```
 
 The first run downloads `yolov8s.pt` / `yolov8n.pt` automatically into `models/`.
+
+```powershell
+# 6. Unit tests
+python tests/test_counting.py
+python tests/test_plate_ocr.py
+```
+
+## Outputs
+
+| File | Content |
+|---|---|
+| `output/<video>_counted.mp4` | annotated video: boxes, IDs, counting line, live counts, plate boxes + text |
+| `results/<video>_summary.json` | totals per category/direction, FPS, unique IDs, `plates_read`, `plates` map |
+| `results/<video>_events.csv` | one row per counted vehicle: `frame,track_id,category,direction,plate_number` |
+
+## Known limitations
+
+- Plate localization uses an OpenCV heuristic until a YOLOv8 plate model is trained (`models/yolov8n_plate.pt`); it misses small, angled or dirty plates.
+- OCR runs on CPU, so `--enable-plates` is slower; OCR runs only every 3rd frame and stops once a plate is certain.
+- The test video is a European highway; Indian-layout correction only helps on Indian plates (other formats are kept as read).
 
 ## Documentation
 

@@ -11,6 +11,14 @@
 #
 # STEP 2 - Install the rest:
 #   pip install -r requirements.txt
+#
+# STEP 3 (optional) - Number plate OCR (only needed for main.py --enable-plates):
+#     pip install paddlepaddle "paddleocr>=3.0,<4"
+#     python -c "import paddle; paddle.utils.run_check()"
+#   The CPU build of PaddlePaddle is used on purpose: the 4 GB GPU is kept for YOLOv8.
+#   Kept out of the list below so STEP 2 never fails; if no paddle wheel exists for
+#   your Python version (e.g. 3.13), make a Python 3.11/3.12 venv for OCR.
+#   Without it the pipeline still runs and draws plate boxes, but does not read text.
 
 ultralytics==8.4.218      # YOLOv8 detection + built-in ByteTrack tracker
 lap==0.5.14               # linear assignment solver used by ByteTrack

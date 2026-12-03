@@ -2,7 +2,7 @@
 
 **Project:** Vehicles Counting and Number Recognition
 **University:** GLA University, B.Tech CSE, Group G184
-**Last updated:** 2026-11-24 (30% milestone)
+**Last updated:** 2026-12-04 (30% milestone: number plate recognition added)
 
 Ye file project ki "padhai wali diary" hai. Isme har kaam ke liye likha hai ki **kya kiya, kyun kiya, kaise kiya** aur usme **kaunsa algorithm** use hua. Viva ki taiyari ke liye isko upar se neeche ek baar dhyan se padh lena.
 
@@ -58,6 +58,10 @@ Output video (boxes + IDs + counts) + JSON/CSV results
 | D | ByteTrack tracking | 📝 Code likha hai, **test pending** |
 | E | Line-crossing counting | 📝 Code likha hai, **test pending** |
 | F | Output video + results | 📝 Code likha hai, **test pending** |
+| G | Number plate localization (`plate_detection.py`) | ✅ Code + unit tests pass (heuristic mode); 15-frame video run mein plate box mila |
+| G | Plate OCR + voting (`ocr.py`) | ✅ Cleaning/voting unit tests pass; **PaddleOCR install + asli OCR run pending** |
+
+> **Update (2026-12-04):** Ye table ke upar wale rows purane hain. Baad mein dataset conversion chal chuka hai (`results/dataset_inspection/dataset_report.md`), aur pipeline `input/vehicles.mp4` ke 538 frames par chali (10 vehicles count hue, avg 4.21 FPS, `results/vehicles_summary.json`). Training start hui thi par poori nahi hui. Ye numbers apne system par dobara confirm karke rows update karna.
 
 > **Important:** Saara code likha hua hai aur Python syntax check (`py_compile`) pass karta hai. Lekin pipeline abhi ek baar bhi run nahi hui, isliye **koi accuracy, mAP ya count result abhi tak nahi hai**. Viva mein koi bhi number bolne se pehle khud run karke asli number neeche "Testing" sections mein likhna. Fake number kabhi mat likhna.
 
@@ -453,6 +457,81 @@ _Abhi test nahi kiya. Run karne ke baad end mein jo "RESULT" block print hota ha
 
 ---
 
+## 7A. Module G: Number Plate Recognition (ANPR)
+
+### Kya kiya?
+Har counted gaadi ka number plate dhoondh kar padhna:
+1. `src/plate_detection.py`: har vehicle box ke andar plate ki jagah dhoondhna.
+2. `src/ocr.py`: plate image ko saaf karna, PaddleOCR PP-OCRv4 se padhna, text ko theek karna, aur kai frames ke readings par voting karke ek final plate number dena.
+3. `src/main.py --enable-plates`: ye sab pipeline mein jud gaya. Video par plate box (peela) + plate text (safed badge), CSV mein `plate_number` column.
+
+### Kyun kiya?
+Synopsis ka doosra hissa "Number Recognition" hai. Sirf count se pata chalta hai kitni gaadiyan gayi; plate number se pata chalta hai **kaunsi** gaadi gayi (toll, challan, parking, security ke liye zaroori).
+
+### Plate gaadi ke box ke andar hi kyun dhoondhi, poore frame mein kyun nahi?
+- Chhota area → tez.
+- Kam galti: sign board, dukaan ke board, building par likha text ignore ho jaata hai.
+- Plate apne aap gaadi ke `track_id` se jud jaati hai, isliye voting aur CSV mein likhna aasaan.
+
+### Plate localization ke 2 mode
+| Mode | Kab | Kaise |
+|---|---|---|
+| `yolo` | `models/yolov8n_plate.pt` maujood ho | YOLOv8 plate model har vehicle crop mein plate box deta hai (sabse accurate) |
+| `heuristic` | model abhi train nahi hua (abhi yahi chal raha hai) | OpenCV steps (neeche) |
+
+**Heuristic steps (simple words):** plate = safed patti jisme kaale akshar hain, aur aksharon mein bahut saari **khadi (vertical) edges** hoti hain.
+1. Gaadi ka sirf neeche wala 60% hissa lo (plate chhat par nahi hoti).
+2. Bilateral filter: noise hatao par edges bachao.
+3. Blackhat morphology: safed background par kaale text ko ubhaaro.
+4. Sobel-x: vertical edges nikalo.
+5. Wide closing kernel: paas-paas ke aksharon ko ek blob mein jodo.
+6. Otsu threshold → contours → sirf plate jaise shape wale (width/height 2.0–7.0, area crop ka 0.5%–15%) rakho, aur jisme sabse zyada edge "syahi" ho wo chuno.
+7. 5% padding ke saath crop karo taaki kinaare ke akshar na katein.
+
+### OCR (`src/ocr.py`)
+- **Preprocessing:** chhoti plate ko height 48 px tak bada karo (INTER_CUBIC), grayscale → **CLAHE** (local contrast, shadow/glare/raat mein madad) → halka sharpen → wapas 3-channel (PaddleOCR ko 3 channel chahiye).
+- **PaddleOCR PP-OCRv4:** PaddleOCR 3.x mein default PP-OCRv5 hai, isliye `ocr_version="PP-OCRv4"` diya. `device="cpu"`, kyunki GTX 1650 ka 4 GB VRAM YOLO ke liye chahiye aur plate crops chhote hote hain. Do line wali plates mein lines ko upar se neeche jodte hain.
+- **Lazy import:** paddle tabhi import hota hai jab pehli plate padhni ho. Isliye tests aur baaki pipeline PaddleOCR ke bina bhi chalti hai. Install na ho to `main.py` ek warning deta hai aur sirf plate boxes banata hai, crash nahi hota.
+
+### Text cleaning (`clean_plate_text`)
+- Uppercase, sirf A–Z aur 0–9 rakho, "IND" hatao, 4 se kam akshar ho to reject.
+- Indian format: `^[A-Z]{2}[0-9]{1,2}[A-Z]{1,3}[0-9]{4}$` (jaise MH12AB1234) aur BH series `^[0-9]{2}BH[0-9]{4}[A-Z]{1,2}$`.
+- OCR aksar milte-julte akshar galat padhta hai (O↔0, I↔1, S↔5, B↔8, Z↔2, G↔6). Format ke hisaab se jahan digit hona chahiye wahan digit, jahan letter wahan letter bana dete hain. Kai options fit hon to **sabse kam badlaav** wala chunte hain.
+- Format match ho to +0.1 bonus. Doosre format ki plate reject nahi hoti (bonus 0), kyunki video mein bahar ki plates bhi ho sakti hain.
+
+### Voting (`TrackPlateStabilizer`) — kyun?
+Ek frame ka OCR ek-aadh akshar galat padh sakta hai. Ek hi gaadi kai frames mein dikhti hai, to har reading ka score (confidence + bonus) us text ke khaate mein jodte hain. Jiska total sabse zyada, wahi final plate. Kam se kam 2 readings chahiye. Jab ek text ke 3+ readings hon aur 80%+ votes uske hon, to track "locked" ho jaata hai aur us gaadi par OCR band (CPU bachta hai). OCR har 3rd frame par hi chalta hai (`OCR_EVERY_N_FRAMES`).
+
+### CSV mein plate baad mein kyun bharte hain?
+Gaadi line cross karte waqt door ho sakti hai aur plate tab tak padhi na gayi ho. Isliye video khatam hone par har counted gaadi ke event mein uski **final voted plate** `update_plate()` se bhar dete hain.
+
+### Commands
+```powershell
+pip install paddlepaddle "paddleocr>=3.0,<4"                          # sirf pehli baar
+python -c "import paddle; paddle.utils.run_check()"                  # install check
+python src/plate_detection.py --source input/vehicles.mp4 --frame 50 # plate boxes + crops
+python src/ocr.py --image results/plate_crops/<crop>.jpg              # ek plate padho
+python src/main.py --source input/vehicles.mp4 --enable-plates --max-frames 300
+python tests/test_plate_ocr.py
+```
+
+### Testing
+- `tests/test_plate_ocr.py`: **19/19 pass** (text cleaning, preprocessing, voting, synthetic image par heuristic plate finder).
+- `tests/test_counting.py`: **9/9 pass** (2 naye plate tests ke saath).
+- 15-frame smoke run `--enable-plates` (PaddleOCR install nahi tha): pipeline poori chali, heuristic ne ek car ki plate sahi pakdi, CSV mein `plate_number` column aaya, OCR warning ke saath band raha.
+- **Pending:** PaddleOCR install (Python 3.13 par wheel check), asli plate reading, OCR accuracy.
+
+### Limitations
+- Heuristic chhoti, tedhi, gandi ya door ki plates miss karta hai → plate YOLO model (70% milestone) chahiye.
+- Test video European highway ka hai; Indian format correction wahan kaam nahi aayega (plate jaisi padhi waisi rakhi jaati hai).
+- OCR CPU par hai, isliye `--enable-plates` se FPS kam hoga.
+
+### Kya seekha?
+- Bade problem ko chhote steps mein todna: localize → clean → read → vote.
+- Ek frame par bharosa nahi, kai frames ki voting se result stable hota hai (class voting jaisa hi idea).
+
+---
+
 ## 8. Files ki list
 
 | File | Kaam |
@@ -461,7 +540,10 @@ _Abhi test nahi kiya. Run karne ke baad end mein jo "RESULT" block print hota ha
 | `src/detection.py` | YOLOv8 detector + boxes draw karna |
 | `src/tracking.py` | ByteTrack tracking + class voting |
 | `src/counting.py` | Line-crossing counter |
+| `src/plate_detection.py` | Vehicle box ke andar number plate dhoondhna |
+| `src/ocr.py` | Plate OCR (PP-OCRv4), text cleaning, plate voting |
 | `src/main.py` | Poori pipeline (yahi chalana hai) |
+| `tests/test_counting.py`, `tests/test_plate_ocr.py` | Unit tests (video/GPU ke bina) |
 | `src/prepare_dataset.py` | VisDrone conversion + inspection |
 | `src/train.py` | Fine-tuning + validation |
 | `configs/bytetrack.yaml` | Tracker settings |
@@ -483,7 +565,7 @@ _Abhi test nahi kiya. Run karne ke baad end mein jo "RESULT" block print hota ha
 4. Default horizontal line har camera angle ke liye sahi nahi. `--line` se adjust karo.
 5. Abhi koi drone test video nahi hai (VisDrone-DET mein sirf alag-alag images hain, video nahi).
 6. Low light ke liye CLAHE enhancement abhi nahi joda (agla milestone).
-7. Number plate detection + OCR abhi nahi (agle milestones).
+7. Number plate: abhi heuristic plate finder hai (plate YOLO model train nahi hua), aur PaddleOCR install/asli OCR run pending hai.
 
 ---
 
@@ -494,12 +576,13 @@ _Abhi test nahi kiya. Run karne ke baad end mein jo "RESULT" block print hota ha
 2. `python src/detection.py` chalao. Result Module C mein likho.
 3. `python src/main.py --max-frames 300` chalao. RESULT block Module F mein likho, aur manual count se compare karo.
 4. `python src/train.py --epochs 20` chalao. Val mAP50 / mAP50-95 Module C mein likho.
+5. PaddleOCR install karo aur `python src/main.py --source input/vehicles.mp4 --enable-plates --max-frames 300` chalao. Plates read ka number aur kuch plates sahi/galat Module G (7A) mein likho.
 
 **30% → 50%:**
 1. CLAHE preprocessing (low-light video ke liye)
 2. Drone test video (VisDrone-VID) par COCO vs fine-tuned model compare karna
 3. Count accuracy check (program vs manual count)
-4. Number plate detection ki shuruaat (CCPD dataset)
+4. Plate YOLO model ke liye dataset chunna (CCPD / Indian plates; license + size check karke)
 
 ---
 
@@ -540,3 +623,21 @@ A: mean Average Precision. Har class ki Average Precision (precision-recall curv
 
 **Q: GPU kyun chahiye?**
 A: Neural network mein bahut saari matrix multiplications hoti hain. GPU hazaaron calculations parallel karta hai, isliye CPU se kai guna tez hai.
+
+**Q: ANPR kya hai aur humare project mein kaise kaam karta hai?**
+A: Automatic Number Plate Recognition. Pehle gaadi detect hoti hai, phir uske box ke andar plate dhoondhte hain, phir PaddleOCR plate ka text padhta hai, aur kai frames ki voting se final plate number milta hai.
+
+**Q: PP-OCRv4 kya hai?**
+A: PaddleOCR ka OCR system. Isme do model hote hain: text detection (text kahan hai) aur text recognition (kya likha hai). Ye halka aur tez hai, isliye CPU par bhi chal jaata hai.
+
+**Q: OCR CPU par kyun, GPU par kyun nahi?**
+A: GTX 1650 mein sirf 4 GB VRAM hai jo YOLOv8 + tracking ke liye chahiye. Plate crops bahut chhote hote hain, to CPU par OCR jaldi ho jaata hai. Aur OCR har 3rd frame par hi chalta hai.
+
+**Q: CLAHE kya hai?**
+A: Contrast Limited Adaptive Histogram Equalization. Image ko chhote tiles mein baant kar har tile ka contrast badhata hai, aur limit lagata hai taaki noise zyada na badhe. Shadow, glare aur raat wali plates par madad karta hai.
+
+**Q: Ek hi frame ka OCR result kyun use nahi kiya?**
+A: Ek frame mein blur ya glare se akshar galat padh sakta hai (jaise 8 ki jagah B). Kai frames ki readings par voting karne se jo text sabse zyada baar aur zyada confidence se aaya, wahi chunte hain.
+
+**Q: Plate model abhi train kyun nahi kiya?**
+A: 30% milestone mein pipeline poori banani thi. Tab tak OpenCV heuristic se plate dhoondhte hain. 70% milestone mein public plate dataset par yolov8n fine-tune karke `models/yolov8n_plate.pt` banayenge; code apne aap us model par switch ho jayega.

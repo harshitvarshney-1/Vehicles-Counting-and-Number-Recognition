@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.4.0] - 2026-12-04 - Number plate recognition (30% milestone complete in code)
+
+### Added
+- `src/plate_detection.py`: plate localization inside each vehicle box; YOLOv8 plate model if `models/yolov8n_plate.pt` exists, otherwise an OpenCV heuristic (blackhat + Sobel + morphology).
+- `src/ocr.py`: PaddleOCR PP-OCRv4 plate reading (CPU, lazy import), plate preprocessing (upscale, CLAHE, sharpen), text cleaning with Indian / BH layout correction, per-track plate voting (`TrackPlateStabilizer`).
+- `src/main.py`: `--enable-plates` and `--plate-weights`; plate boxes and text on the video, "Plates read" in the panel, `plate_number` column in the events CSV, `plates_read` / `plates` in the summary JSON. Runs without PaddleOCR (warning, boxes only).
+- `src/detection.py`: `plate_box`, `plate_text`, `plate_conf` fields and plate drawing.
+- `src/counting.py`: `plate_number` in events and `update_plate()`.
+- `src/config.py`: plate and OCR settings.
+- `tests/test_plate_ocr.py` (19 tests) and 2 new plate tests in `tests/test_counting.py`.
+
+### Verified
+- `tests/test_counting.py` 9/9 and `tests/test_plate_ocr.py` 19/19 pass.
+- 15-frame run with `--enable-plates` (no PaddleOCR installed): pipeline completes, heuristic plate boxes drawn, CSV has `plate_number`.
+
+### Pending verification
+- PaddleOCR install on Python 3.13 and real plate reading accuracy.
+- Plate YOLO model training, full-video run with plates.
+
 ## [0.3.0] - 2026-11-24 - 30% milestone (code complete, testing pending)
 
 ### Added
