@@ -28,6 +28,10 @@ class Detection:
     confidence: float
     category: str       # one of config.VEHICLE_CLASSES
     track_id: int = -1  # filled in later by the tracker (-1 = not tracked)
+    # Number plate fields, filled by plate_detection.py / ocr.py (None = not found yet)
+    plate_box: tuple | None = None   # (x1, y1, x2, y2) in full-frame pixels
+    plate_text: str | None = None
+    plate_conf: float = 0.0
 
 
 class VehicleDetector:
@@ -99,7 +103,26 @@ def draw_detections(frame, detections):
         cv2.rectangle(frame, (x1, y1 - th - 8), (x1 + tw + 4, y1), color, -1)
         cv2.putText(frame, label, (x1 + 2, y1 - 5), cv2.FONT_HERSHEY_SIMPLEX, font_scale,
                     (255, 255, 255), thick, cv2.LINE_AA)
+        if det.plate_box is not None:
+            draw_plate(frame, det, font_scale, thick)
     return frame
+
+
+def draw_plate(frame, det, font_scale, thick):
+    """Draw the plate box (yellow) and, if read, a white badge with the plate text."""
+    px1, py1, px2, py2 = det.plate_box
+    cv2.rectangle(frame, (px1, py1), (px2, py2), (0, 255, 255), max(thick, 2))
+    if not det.plate_text:
+        return
+    text = f"{det.plate_text} ({det.plate_conf:.2f})"
+    (tw, th), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, thick)
+    h, w = frame.shape[:2]
+    # Put the badge under the plate; if there is no room, put it above.
+    by = py2 + th + 8 if py2 + th + 8 < h else max(py1 - 4, th + 4)
+    bx = min(max(px1, 0), max(w - tw - 6, 0))       # keep the badge inside the frame
+    cv2.rectangle(frame, (bx, by - th - 6), (bx + tw + 6, by + 2), (255, 255, 255), -1)
+    cv2.putText(frame, text, (bx + 3, by - 3), cv2.FONT_HERSHEY_SIMPLEX, font_scale,
+                (0, 0, 0), thick, cv2.LINE_AA)
 
 
 def read_test_frame(source, frame_index=0):
