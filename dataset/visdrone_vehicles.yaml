@@ -1,0 +1,10 @@
+# VisDrone2019-DET converted to 4 vehicle classes (src/prepare_dataset.py)
+path: E:/Coding/GitHub/Projects/Vehicles-Counting-and-Number-Recognition/dataset/visdrone_vehicles
+train: images/train
+val: images/val
+
+names:
+  0: car
+  1: motorcycle
+  2: bus
+  3: truck
