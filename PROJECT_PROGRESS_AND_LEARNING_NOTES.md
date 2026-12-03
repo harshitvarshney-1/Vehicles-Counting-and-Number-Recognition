@@ -59,7 +59,7 @@ Output video (boxes + IDs + counts) + JSON/CSV results
 | E | Line-crossing counting | 📝 Code likha hai, **test pending** |
 | F | Output video + results | 📝 Code likha hai, **test pending** |
 | G | Number plate localization (`plate_detection.py`) | ✅ Code + unit tests pass (heuristic mode); 15-frame video run mein plate box mila |
-| G | Plate OCR + voting (`ocr.py`) | ✅ Cleaning/voting unit tests pass; **PaddleOCR install + asli OCR run pending** |
+| G | Plate OCR + voting (`ocr.py`) | ✅ Asli OCR chal raha hai (300-frame run done); ⚠️ is video par plate accuracy kam |
 
 > **Update (2026-12-04):** Ye table ke upar wale rows purane hain. Baad mein dataset conversion chal chuka hai (`results/dataset_inspection/dataset_report.md`), aur pipeline `input/vehicles.mp4` ke 538 frames par chali (10 vehicles count hue, avg 4.21 FPS, `results/vehicles_summary.json`). Training start hui thi par poori nahi hui. Ye numbers apne system par dobara confirm karke rows update karna.
 
@@ -519,7 +519,12 @@ python tests/test_plate_ocr.py
 - `tests/test_plate_ocr.py`: **19/19 pass** (text cleaning, preprocessing, voting, synthetic image par heuristic plate finder).
 - `tests/test_counting.py`: **9/9 pass** (2 naye plate tests ke saath).
 - 15-frame smoke run `--enable-plates` (PaddleOCR install nahi tha): pipeline poori chali, heuristic ne ek car ki plate sahi pakdi, CSV mein `plate_number` column aaya, OCR warning ke saath band raha.
-- **Pending:** PaddleOCR install (Python 3.13 par wheel check), asli plate reading, OCR accuracy.
+- **PaddleOCR install (2026-12-04):** Python 3.13.3 par `paddlepaddle 3.3.1` + `paddleocr 3.8.0` install ho gaye, `paddle.utils.run_check()` → "PaddlePaddle works well on 1 CPU". Side effect: numpy 2.5.4 → 2.3.5 aur `opencv-contrib-python 4.10` aa gaya (cv2 ab 4.10). Iske baad bhi torch GPU, YOLO aur pipeline theek chale.
+- **Error aaya aur fix hua ⚠️:** pehli OCR run par crash: `NotImplementedError: ConvertPirAttribute2RuntimeAttribute not support` (Paddle 3.3 ka CPU oneDNN backend). Fix: `PaddleOCR(..., enable_mkldnn=False)`.
+- **Ek-ek crop par OCR (frame 50, 200, 400 ke 7 heuristic crops):** sirf 2 crops mein poori plate thi. "3AE 6211" → `3AE6211` (conf 0.92) **sahi**. Doosri plate (`7A1 3432` jaisi, chhoti/blur) → sirf "7" padha, reject hua. Baaki 5 crops (tyre, blur patch) par OCR ne kuch nahi padha → sahi reject. Ek crop ~0.03–0.45 sec (CPU).
+- **300-frame run `--enable-plates` (asli OCR ke saath):** total 6 count (car 5, truck 1; in 4, out 2), 15 unique IDs, `plates_read` = 2, avg **5.57 FPS**. Padhi gayi plates: track 4 → `6217`, track 11 → `8938SAN`. Dono **galat/adhoori lag rahi hain**.
+- **Kya seekha:** OCR khud theek padhta hai jab crop mein poori, saaf plate ho. Kamzori plate **dhoondhne** (heuristic) mein hai: kabhi poori chhoti car ko plate maan leta hai, truck ki plate miss karta hai. 4K highway video mein plates bahut chhoti hain. Fix = plate YOLO model (70% milestone).
+- **Pending:** labelled plate set par OCR accuracy, plate YOLO model.
 
 ### Limitations
 - Heuristic chhoti, tedhi, gandi ya door ki plates miss karta hai → plate YOLO model (70% milestone) chahiye.
@@ -565,7 +570,7 @@ python tests/test_plate_ocr.py
 4. Default horizontal line har camera angle ke liye sahi nahi. `--line` se adjust karo.
 5. Abhi koi drone test video nahi hai (VisDrone-DET mein sirf alag-alag images hain, video nahi).
 6. Low light ke liye CLAHE enhancement abhi nahi joda (agla milestone).
-7. Number plate: abhi heuristic plate finder hai (plate YOLO model train nahi hua), aur PaddleOCR install/asli OCR run pending hai.
+7. Number plate: heuristic plate finder kamzor hai (galat jagah box, chhoti plates miss), isliye is video par padhi gayi plates zyada tar galat hain. Plate YOLO model abhi train nahi hua.
 
 ---
 
@@ -576,7 +581,7 @@ python tests/test_plate_ocr.py
 2. `python src/detection.py` chalao. Result Module C mein likho.
 3. `python src/main.py --max-frames 300` chalao. RESULT block Module F mein likho, aur manual count se compare karo.
 4. `python src/train.py --epochs 20` chalao. Val mAP50 / mAP50-95 Module C mein likho.
-5. PaddleOCR install karo aur `python src/main.py --source input/vehicles.mp4 --enable-plates --max-frames 300` chalao. Plates read ka number aur kuch plates sahi/galat Module G (7A) mein likho.
+5. ✅ PaddleOCR install + 300-frame plate run ho gaya (results Module G / 7A mein).
 
 **30% → 50%:**
 1. CLAHE preprocessing (low-light video ke liye)

@@ -14,10 +14,18 @@
 ### Verified
 - `tests/test_counting.py` 9/9 and `tests/test_plate_ocr.py` 19/19 pass.
 - 15-frame run with `--enable-plates` (no PaddleOCR installed): pipeline completes, heuristic plate boxes drawn, CSV has `plate_number`.
+- PaddlePaddle 3.3.1 + PaddleOCR 3.8.0 work on Python 3.13.3 (CPU). One plate crop read correctly ("3AE6211", conf 0.92); non-plate crops correctly give no text.
+- 300-frame run with `--enable-plates` and real OCR: 6 vehicles counted, 2 plates read, 5.57 FPS average.
+
+### Fixed
+- PaddleOCR crashed on CPU with PaddlePaddle 3.3 (oneDNN "ConvertPirAttribute2RuntimeAttribute not support"); fixed with `enable_mkldnn=False`.
+
+### Known issues
+- The 2 plates read in the 300-frame run ("6217", "8938SAN") look wrong or partial: the heuristic plate finder is the weak point. Needs the YOLOv8 plate model (later milestone).
+- Installing PaddleOCR changes numpy to 2.3.5 and adds opencv-contrib-python 4.10; the pipeline still works.
 
 ### Pending verification
-- PaddleOCR install on Python 3.13 and real plate reading accuracy.
-- Plate YOLO model training, full-video run with plates.
+- Plate YOLO model training, OCR accuracy on a labelled plate set, full-video run with plates.
 
 ## [0.3.0] - 2026-11-24 - 30% milestone (code complete, testing pending)
 

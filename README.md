@@ -17,7 +17,7 @@ An intelligent traffic monitoring system. It detects vehicles in video with **YO
 | Line-crossing counting | `src/counting.py` | Done (ran on test video, unit tests pass) |
 | Full pipeline + output video | `src/main.py` | Done (538-frame run) |
 | Number plate localization | `src/plate_detection.py` | Code done, heuristic mode (plate YOLO model: later milestone); unit tests pass |
-| Plate OCR (PP-OCRv4) + voting | `src/ocr.py` | Code done, unit tests pass; real OCR run pending (PaddleOCR install) |
+| Plate OCR (PP-OCRv4) + voting | `src/ocr.py` | Done: real OCR runs on CPU (PaddleOCR 3.8.0); reading accuracy on the test video is still low (see limitations) |
 
 ## Pipeline
 
@@ -66,6 +66,8 @@ python -c "import paddle; paddle.utils.run_check()"
 ```
 
 If PaddlePaddle has no wheel for your Python version (e.g. 3.13), create a separate Python 3.11/3.12 venv for OCR. Without PaddleOCR, `--enable-plates` still finds and draws plate boxes but does not read the text.
+
+Tested on Python 3.13.3 with paddlepaddle 3.3.1 + paddleocr 3.8.0. Installing them changes numpy to 2.3.5 and adds opencv-contrib-python 4.10 (cv2 becomes 4.10); PyTorch GPU, YOLOv8 and the pipeline still work.
 
 The `.venv` is already set up on the development laptop.
 
@@ -124,7 +126,7 @@ python tests/test_plate_ocr.py
 
 ## Known limitations
 
-- Plate localization uses an OpenCV heuristic until a YOLOv8 plate model is trained (`models/yolov8n_plate.pt`); it misses small, angled or dirty plates.
+- Plate localization uses an OpenCV heuristic until a YOLOv8 plate model is trained (`models/yolov8n_plate.pt`); it misses small, angled or dirty plates and sometimes marks a wrong region. On the 4K test video plates are small, so few plates are read correctly.
 - OCR runs on CPU, so `--enable-plates` is slower; OCR runs only every 3rd frame and stops once a plate is certain.
 - The test video is a European highway; Indian-layout correction only helps on Indian plates (other formats are kept as read).
 

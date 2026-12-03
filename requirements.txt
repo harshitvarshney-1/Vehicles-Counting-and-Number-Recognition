@@ -19,6 +19,9 @@
 #   Kept out of the list below so STEP 2 never fails; if no paddle wheel exists for
 #   your Python version (e.g. 3.13), make a Python 3.11/3.12 venv for OCR.
 #   Without it the pipeline still runs and draws plate boxes, but does not read text.
+#   Tested 2026-12-04 on Python 3.13.3: paddlepaddle 3.3.1 + paddleocr 3.8.0 install fine.
+#   Note: this install changes numpy 2.5.4 -> 2.3.5 and adds opencv-contrib-python 4.10
+#   (cv2 becomes 4.10). PyTorch GPU, YOLOv8 and the whole pipeline still work with these.
 
 ultralytics==8.4.218      # YOLOv8 detection + built-in ByteTrack tracker
 lap==0.5.14               # linear assignment solver used by ByteTrack
