@@ -84,6 +84,25 @@ def test_diagonal_line():
     assert c.total == 1
 
 
+def test_plate_number_in_events():
+    c = LineCounter((0, LINE_Y), (1000, LINE_Y))
+    for f, y in enumerate(range(400, 601, 20)):
+        with_plate = Detection(box_at(100, y), 0.9, "car", 1, plate_text="MH12AB1234")
+        without_plate = Detection(box_at(500, y), 0.9, "bus", 2)
+        c.update([with_plate, without_plate], f)
+    plates = {e["track_id"]: e["plate_number"] for e in c.events}
+    assert plates == {1: "MH12AB1234", 2: ""}, plates
+
+
+def test_update_plate_fills_missing_plate():
+    c = run(LineCounter((0, LINE_Y), (1000, LINE_Y)),
+            {5: ("truck", [(300, y) for y in range(400, 601, 20)])})
+    assert c.events[0]["plate_number"] == ""
+    c.update_plate(5, "DL3CAB1234")
+    c.update_plate(5, None)          # an unknown plate must not erase a known one
+    assert c.events[0]["plate_number"] == "DL3CAB1234"
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in globals().items() if n.startswith("test_")]
     failed = 0

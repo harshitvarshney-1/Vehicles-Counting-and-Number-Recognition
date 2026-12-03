@@ -86,9 +86,23 @@ class LineCounter:
             self.counted_ids.add(tid)
             self.counts[det.category][direction] += 1
             self.events.append({"frame": frame_index, "track_id": tid,
-                                "category": det.category, "direction": direction})
+                                "category": det.category, "direction": direction,
+                                "plate_number": getattr(det, "plate_text", None) or ""})
             newly_counted.append(det)
         return newly_counted
+
+    def update_plate(self, track_id, plate_text):
+        """Fill the plate number of an already counted vehicle.
+
+        A plate is often read better AFTER the vehicle crosses the line (it comes
+        closer to the camera), so main.py calls this at the end with the final,
+        voted plate of every counted track.
+        """
+        if not plate_text:
+            return
+        for event in self.events:
+            if event["track_id"] == track_id:
+                event["plate_number"] = plate_text
 
     # ------------------------------------------------------------------
     # Helper getters
