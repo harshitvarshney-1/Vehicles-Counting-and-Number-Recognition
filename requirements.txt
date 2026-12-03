@@ -1,0 +1,21 @@
+# Vehicles Counting and Number Recognition - Python dependencies
+# Tested install on Windows 11, Python 3.13.3 (2026-11-24)
+#
+# STEP 1 - Install PyTorch FIRST (GPU build). Pick the CUDA build your NVIDIA driver supports:
+#   Old driver (CUDA 11.x, e.g. driver 511.65 on GTX 1650):
+#     pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu118
+#   Newer driver (CUDA 12.4+):
+#     pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu124
+#   No NVIDIA GPU:
+#     pip install torch==2.6.0 torchvision==0.21.0
+#
+# STEP 2 - Install the rest:
+#   pip install -r requirements.txt
+
+ultralytics==8.4.218      # YOLOv8 detection + built-in ByteTrack tracker
+lap==0.5.14               # linear assignment solver used by ByteTrack
+opencv-python==5.1.0.95   # video reading/writing and drawing
+numpy==2.5.4
+matplotlib                # dataset/result charts
+seaborn                   # evaluation plots (later milestones)
+pandas
